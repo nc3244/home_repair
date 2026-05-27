@@ -15,6 +15,7 @@ dependencies = [
     "google-auth-oauthlib>=1.2",
     "python-dotenv>=1.0",
     "rich>=13.7",
+    "streamlit>=1.35",
 ]
 
 [project.scripts]
