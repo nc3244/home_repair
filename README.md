@@ -4,7 +4,7 @@ A conversational AI agent that helps you track home repairs, maintenance, and ve
 
 ## What it does
 
-- **Log repairs** — describe work done in plain English, the agent extracts details and asks for anything missing
+- **Log repairs** — describe work done in plain English; the agent extracts details and asks for anything missing
 - **Query history** — "Who fixed the dishwasher in 2024 and were they any good?"
 - **Analyze spending** — "How much did we spend on the Scottsdale house last year?"
 - **Flag problems** — "Which systems have been repaired more than twice?"
@@ -14,17 +14,20 @@ A conversational AI agent that helps you track home repairs, maintenance, and ve
 ## Architecture
 
 ```
-CLI (cli.py)
+Web UI (app.py / Streamlit)
   └── Agent (agent/runner.py)          ← Anthropic SDK + conversation loop
-        └── MCP Client (stdio)
+        ├── Direct tool calls           ← Streamlit path (no subprocess)
+        └── MCP Client (stdio)          ← CLI path
               └── MCP Server (mcp_server/)  ← FastMCP + 10 tools
                     └── Google Sheets API   ← gspread + OAuth2
 ```
 
 Every layer is independent:
-- The **MCP server** can be used with Claude Desktop directly (no CLI needed)
-- The **agent runner** can be embedded in any frontend (web, desktop, Slack bot)
-- The **sheets client** is a plain Python class you can use without MCP
+- The **Streamlit web UI** (`app.py`) is the recommended way to run the app
+- The **CLI** (`cli.py`) is available if you prefer the terminal
+- The **MCP server** works with Claude Desktop directly (no CLI or web UI needed)
+
+---
 
 ## Quick start
 
@@ -37,36 +40,95 @@ python -m venv .venv && source .venv/bin/activate
 pip install -e .
 ```
 
-### 2. Set up Google credentials
+### 2. Get Google OAuth credentials
 
-See [docs/SETUP.md](docs/SETUP.md) for the full walkthrough. Short version:
+1. Go to [console.cloud.google.com](https://console.cloud.google.com) and open project **jovial-atlas-497622-u0**
+2. Make sure both **Google Sheets API** and **Google Drive API** are enabled
+3. APIs & Services → Credentials → download your OAuth 2.0 Client ID as **`credentials.json`**
+4. Place `credentials.json` in the project root
 
-1. Create a Google Cloud project and enable the Sheets API
-2. Create an OAuth 2.0 Client ID (Desktop app), download `credentials.json`
-3. Place `credentials.json` in the project root
+> **One-time step for each machine.** The same `credentials.json` file works for all users.
 
 ### 3. Create the Google Sheet
+
+Run this once (whoever owns the sheet runs it):
 
 ```bash
 python setup_sheet.py
 ```
 
-This opens a browser for Google auth, creates the spreadsheet, and prints the ID.
+A browser opens for Google sign-in, creates the spreadsheet, and prints the ID. Copy it for the next step.
 
 ### 4. Configure environment
 
 ```bash
 cp .env.example .env
-# Edit .env and fill in:
+# Fill in:
 #   GOOGLE_SPREADSHEET_ID=<from step 3>
 #   ANTHROPIC_API_KEY=<your key from console.anthropic.com>
 ```
 
-### 5. Chat
+### 5. Run the web UI
+
+```bash
+streamlit run app.py
+```
+
+Open **http://localhost:8501** in your browser.
+
+Or use the terminal CLI instead:
 
 ```bash
 python cli.py
 ```
+
+---
+
+## Sharing with another user
+
+This app is designed for two people sharing one Google Sheet.
+
+### One-time setup (sheet owner does this)
+
+1. Open the spreadsheet in Google Drive
+2. Share → add your friend's Google email → **Editor** access
+
+### Your friend's setup
+
+They clone the repo and follow the same steps 1–5 above, using:
+- The same `credentials.json` you provide them
+- The same `GOOGLE_SPREADSHEET_ID` in their `.env`
+- Their own `ANTHROPIC_API_KEY`
+
+On first run, a browser window opens for them to sign in with their Google account. After that, a `.token.json` is saved locally and they won't need to sign in again.
+
+Both of you read and write the same spreadsheet, so changes are visible to both immediately.
+
+---
+
+## Should I publish the OAuth app?
+
+**Yes — publish it.** Here's why:
+
+| | Test mode (current) | Published (recommended) |
+|---|---|---|
+| Who can sign in | Only pre-approved test users | Any Google account |
+| Token expiry | **Every 7 days** — re-auth required weekly | Indefinite refresh |
+| Warning on sign-in | None | "App not verified" — click Advanced → Continue |
+| Google review required | No | No (for personal/restricted use) |
+
+The 7-day expiry in test mode is the main pain point — you and your friend will need to delete `.token.json` and re-authenticate every week. Publishing eliminates that.
+
+**How to publish:**
+1. Go to [console.cloud.google.com](https://console.cloud.google.com) → APIs & Services → **OAuth consent screen**
+2. Click **Publish App** (or "Push to production")
+3. Confirm — no Google review needed for a private app
+
+On their first sign-in after publishing, users will see: *"Google hasn't verified this app."* Click **Advanced** → **Go to Home-repair (unsafe)** → Allow. That's a one-time step.
+
+Your `credentials.json` file still controls who can run the app — so even though it's "published," it stays private as long as you don't share that file publicly.
+
+---
 
 ## Example conversations
 
@@ -77,7 +139,7 @@ Assistant: You have 2 properties: the Phoenix house (123 Oak Ave) and Scottsdale
 You: Log a repair — the HVAC at the Phoenix house was serviced yesterday by Desert Air, cost $280.
 Assistant: I'll log:
   - Property: Phoenix house
-  - Date: 2024-05-26
+  - Date: 2026-05-26
   - Category: HVAC
   - Description: HVAC serviced
   - Vendor: Desert Air
@@ -85,7 +147,7 @@ Assistant: I'll log:
 Shall I add this?
 
 You: Yes
-Assistant: Done — logged as REP-20240526-K3P7.
+Assistant: Done — logged as REP-20260526-K3P7.
 
 You: How much have we spent on HVAC across both houses?
 Assistant: Looking at all HVAC records... you've spent $2,340 total on HVAC:
@@ -94,10 +156,12 @@ Assistant: Looking at all HVAC records... you've spent $2,340 total on HVAC:
 
 You: Flag any recurring issues
 Assistant: Found 2 recurring issues:
-  - HVAC / Phoenix house — repaired 7 times, $1,580 total (2021–2024)
-  - Plumbing / Scottsdale — repaired 3 times, $940 total (2022–2024)
+  - HVAC / Phoenix house — repaired 7 times, $1,580 total (2021–2026)
+  - Plumbing / Scottsdale — repaired 3 times, $940 total (2022–2026)
   That HVAC system at the Phoenix house is worth watching closely.
 ```
+
+---
 
 ## Using with Claude Desktop
 
@@ -107,12 +171,11 @@ Add the MCP server to your Claude Desktop config (`~/Library/Application Support
 {
   "mcpServers": {
     "home-repair": {
-      "command": "python",
+      "command": "/path/to/home_repair/.venv/bin/python",
       "args": ["-m", "mcp_server"],
       "cwd": "/path/to/home_repair",
       "env": {
         "GOOGLE_SPREADSHEET_ID": "your_id_here",
-        "ANTHROPIC_API_KEY": "sk-...",
         "GOOGLE_CREDENTIALS_FILE": "/path/to/home_repair/credentials.json",
         "GOOGLE_TOKEN_FILE": "/path/to/home_repair/.token.json"
       }
@@ -121,9 +184,11 @@ Add the MCP server to your Claude Desktop config (`~/Library/Application Support
 }
 ```
 
-Then restart Claude Desktop — you'll see the repair tracker tools available.
+Restart Claude Desktop — the 10 repair tracker tools will appear automatically.
 
 See [docs/CLAUDE_DESKTOP.md](docs/CLAUDE_DESKTOP.md) for details.
+
+---
 
 ## Data model
 
@@ -154,6 +219,8 @@ See [docs/CLAUDE_DESKTOP.md](docs/CLAUDE_DESKTOP.md) for details.
 | C | Address | 456 Desert Rd, Scottsdale, AZ 85001 |
 | D | Notes | HOA contact: 555-9999 |
 
+---
+
 ## MCP tools
 
 | Tool | Description |
@@ -169,12 +236,15 @@ See [docs/CLAUDE_DESKTOP.md](docs/CLAUDE_DESKTOP.md) for details.
 | `find_recurring_issues` | Systems repaired multiple times |
 | `list_vendors` | All vendors with job counts, ratings, and spend |
 
+---
+
 ## Project structure
 
 ```
 home_repair/
-├── cli.py                  # Entry point: python cli.py
-├── setup_sheet.py          # One-time sheet initialization
+├── app.py                  # Streamlit web UI (recommended)
+├── cli.py                  # Terminal chat interface
+├── setup_sheet.py          # One-time Google Sheet initialization
 ├── pyproject.toml
 ├── .env.example
 ├── mcp_server/
@@ -184,7 +254,7 @@ home_repair/
 │   ├── __init__.py
 │   └── __main__.py         # python -m mcp_server
 ├── agent/
-│   ├── runner.py           # Conversation loop (Claude + MCP client)
+│   ├── runner.py           # CLI conversation loop (Claude + MCP client)
 │   ├── prompts.py          # System prompt
 │   └── __init__.py
 └── docs/
@@ -195,6 +265,6 @@ home_repair/
 ## Requirements
 
 - Python 3.11+
-- An Anthropic API key
-- A Google Cloud project with the Sheets API enabled
+- An Anthropic API key (from [console.anthropic.com](https://console.anthropic.com))
+- A Google Cloud project with Sheets API and Drive API enabled
 - OAuth2 credentials (`credentials.json`)
